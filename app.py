@@ -13,17 +13,18 @@ import urllib.request
 import urllib.parse
 from datetime import datetime
 
-# ==========================================
-# ВСТАВЬ СВОИ КЛЮЧИ СЮДА (ВНУТРИ КАВЫЧЕК):
-# ==========================================
-HF_TOKEN = os.getenv("HF_TOKEN", "hf_СЮДА_ВСТАВЬ_ТОКЕН_HUGGING_FACE")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "СЮДА_ВСТАВЬ_КЛЮЧ_GEMINI")
-POLLINATIONS_API_KEY = os.getenv("POLLINATIONS_API_KEY", "")
-# ==========================================
+
+def get_secret(name, default=""):
+    try:
+        if name in st.secrets:
+            return str(st.secrets[name]).strip()
+    except Exception:
+        pass
+    return os.getenv(name, default).strip()
 
 
 def get_gemini_client():
-    key = GEMINI_API_KEY.strip()
+    key = get_secret("GEMINI_API_KEY")
     if not key or "СЮДА" in key:
         return None
     return genai.Client(
@@ -103,9 +104,9 @@ def img_to_b64(pil_img, max_size=896):
 
 
 def call_hf_vision(pil_images, prompt_text):
-    token = HF_TOKEN.strip()
+    token = get_secret("HF_TOKEN")
     if not token.startswith("hf_") or "СЮДА" in token:
-        return None
+        return None, "HF_TOKEN не задан"
     try:
         content = [{"type": "text", "text": prompt_text}]
         for img in pil_images[:2]:
@@ -131,9 +132,9 @@ def call_hf_vision(pil_images, prompt_text):
         )
         with urllib.request.urlopen(req, timeout=25) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return data["choices"][0]["message"]["content"]
-    except Exception:
-        return None
+            return data["choices"][0]["message"]["content"], None
+    except Exception as e:
+        return None, f"HF: {e}"
 
 
 def extract_json_block(raw_text):
@@ -151,25 +152,10 @@ def analyze_courtyard_ai(pil_images, prompt):
         c.thumbnail((900, 900))
         small_imgs.append(c)
 
-    hf_prompt = (
-        prompt
-        + "\nВерни ответ СТРОГО в виде валидного JSON без markdown-обёртки со структурой:\n"
-        '{"is_courtyard": true, "condition_score": 4, "summary": "детальный разбор именно этого фото", '
-        '"design_concept": "проект обновления", "scene_description_en": "residential apartment courtyard in Almaty, wide view", '
-        '"items": [{"code": "paving", "problem": "конкретный дефект с фото", "severity": "Критично", "quantity": 120}]}'
-    )
-    hf_raw = call_hf_vision(small_imgs, hf_prompt)
-    if hf_raw:
-        try:
-            parsed = extract_json_block(hf_raw)
-            return parsed, "✅ Qwen2.5-VL-72B Vision", None
-        except Exception:
-            pass
-
-    last_err = ""
+    errors = []
     client = get_gemini_client()
     if client is not None:
-        for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite"]:
+        for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
             try:
                 response = client.models.generate_content(
                     model=model_name,
@@ -182,8 +168,27 @@ def analyze_courtyard_ai(pil_images, prompt):
                 )
                 return json.loads(response.text), f"✅ {model_name}", None
             except Exception as e:
-                last_err = str(e)
+                errors.append(f"{model_name}: {e}")
                 time.sleep(1)
+    else:
+        errors.append("GEMINI_API_KEY не найден в Secrets")
+
+    hf_prompt = (
+        prompt
+        + "\nВерни ответ СТРОГО в виде валидного JSON без markdown-обёртки со структурой:\n"
+        '{"is_courtyard": true, "condition_score": 4, "summary": "детальный разбор именно этого фото", '
+        '"design_concept": "проект обновления", "scene_description_en": "residential apartment courtyard in Almaty, wide view", '
+        '"items": [{"code": "paving", "problem": "конкретный дефект с фото", "severity": "Критично", "quantity": 120}]}'
+    )
+    hf_raw, hf_err = call_hf_vision(small_imgs, hf_prompt)
+    if hf_raw:
+        try:
+            parsed = extract_json_block(hf_raw)
+            return parsed, "✅ Qwen2.5-VL-72B Vision", None
+        except Exception as e:
+            errors.append(f"HF JSON: {e}")
+    elif hf_err:
+        errors.append(hf_err)
 
     fallback_result = {
         "is_courtyard": True,
@@ -199,7 +204,7 @@ def analyze_courtyard_ai(pil_images, prompt):
             {"code": "urn", "problem": "Отсутствие уличных урн вдоль пешеходной зоны", "severity": "Желательно", "quantity": 4},
         ],
     }
-    return fallback_result, "⚠️ Резервный режим", last_err
+    return fallback_result, "⚠️ Резервный режим", " | ".join(errors)
 
 
 def ask_urban_assistant(user_question, before_path, district, address, analysis_data, chat_history):
@@ -230,21 +235,27 @@ def ask_urban_assistant(user_question, before_path, district, address, analysis_
     ])
     full_prompt = f"{system_prompt}\n\nДиалог:\n{history_str}\nЖитель: {user_question}\nИИ-урбанист:"
 
-    hf_reply = call_hf_vision(img_list, full_prompt)
-    if hf_reply:
-        return hf_reply
-
+    errors = []
     client = get_gemini_client()
     if client is not None:
-        for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite"]:
+        for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
             try:
                 res = client.models.generate_content(model=model_name, contents=[*img_list, full_prompt])
                 if res.text:
                     return res.text
-            except Exception:
+            except Exception as e:
+                errors.append(f"{model_name}: {e}")
                 time.sleep(1)
+    else:
+        errors.append("GEMINI_API_KEY не найден в Secrets")
 
-    return "Проверьте ключ `GEMINI_API_KEY` или токен `HF_TOKEN` в начале файла `app.py`."
+    hf_reply, hf_err = call_hf_vision(img_list, full_prompt)
+    if hf_reply:
+        return hf_reply
+    if hf_err:
+        errors.append(hf_err)
+
+    return f"⚠️ Не удалось получить ответ от API ({' | '.join(errors)}). Проверьте ключи в Settings → Secrets."
 
 
 def is_same_scene(img1_path, img2_path):
@@ -283,8 +294,9 @@ def build_renovation_prompt(edited_items, scene_desc_en, district):
 def try_pollinations_render(prompt, width=1024, height=768):
     encoded = urllib.parse.quote(prompt)
     url = f"https://gen.pollinations.ai/image/{encoded}?width={width}&height={height}&nologo=true"
-    if POLLINATIONS_API_KEY.strip():
-        url += f"&key={urllib.parse.quote(POLLINATIONS_API_KEY.strip())}"
+    pol_key = get_secret("POLLINATIONS_API_KEY")
+    if pol_key:
+        url += f"&key={urllib.parse.quote(pol_key)}"
 
     req = urllib.request.Request(url, headers={"User-Agent": "UrbanScanAI/1.0"})
     with urllib.request.urlopen(req, timeout=30) as resp:
@@ -542,7 +554,7 @@ with st.sidebar:
     """, unsafe_allow_html=True)
 
     st.markdown("**Статус нейросети:**")
-    active_engine = st.session_state.get("used_model", "Qwen2.5-VL / Gemini")
+    active_engine = st.session_state.get("used_model", "Gemini / Qwen2.5-VL")
     st.markdown(f"""
     <div class="sidebar-card">
         <div style="font-size: 0.85rem; color: #6ee7b7; margin-bottom: 8px;">🤖 <b>{active_engine}</b></div>
@@ -658,6 +670,9 @@ with main_tab1:
         else:
             st.divider()
             st.subheader("🛠️ Шаг 3. Результаты ИИ-аудита и корректировка жителями")
+
+            if st.session_state.get("api_err"):
+                st.warning(f"Диагностика API: {st.session_state['api_err']}")
 
             m1, m2, m3 = st.columns(3)
             m1.metric("Индекс состояния двора", f"{data['condition_score']} / 10", delta="Требует обновления" if data["condition_score"] < 7 else "Хорошее состояние", delta_color="inverse" if data["condition_score"] < 7 else "normal")
