@@ -802,7 +802,7 @@ with main_tab1:
                     c_tot1.success(f"**Общая стоимость проекта:** {total:,} тенге".replace(",", " "))
                     c_tot2.warning(f"**При сборе ОСИ/КСК ({flats} кв.):** {per_flat:,} тенге с квартиры".replace(",", " "))
 
-                with res_tab3:
+              with res_tab3:
                     st.subheader("Официальное обращение для eOtinish / OpenAlmaty 109")
                     st.write("Документ уже включает адрес, фотофиксацию «До и После», обоснование работ и предварительную смету.")
                     after_file = "temp_after.jpg" if os.path.exists("temp_after.jpg") else None
