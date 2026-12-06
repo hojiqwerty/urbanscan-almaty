@@ -320,12 +320,12 @@ def is_same_scene(img1_path, img2_path):
 
 def build_renovation_prompt(edited_items, scene_desc_en, district):
     changes_map = {
-        "paving": "clean light-gray interlocking paving stone walkways and neat stone curbs",
+        "paving": "clean light-gray interlocking paving stone walkways and neat granite curbs replacing broken asphalt",
         "tree": "healthy lush green leafy trees, manicured green lawns and neatly trimmed shrubs",
         "bench": "modern wooden and metal park benches along the walkway",
         "urn": "neat metal street trash bins beside benches",
         "lamp": "modern LED street light poles along the courtyard",
-        "playground": "modern children playground with safe surface",
+        "playground": "modern children playground with safe rubberized surface",
     }
     selected = [changes_map[it["code"]] for it in edited_items if it["code"] in changes_map]
     changes_str = ", ".join(selected) if selected else (
@@ -335,14 +335,16 @@ def build_renovation_prompt(edited_items, scene_desc_en, district):
         f"residential courtyard in {district} district, Almaty, Kazakhstan"
     )
     return (
-        f"Photorealistic architectural visualization of a renovated courtyard: {scene_part}. "
-        f"Includes {changes_str}. Clear daylight in Almaty, natural lighting, no watermarks, no text"
+        f"Architectural renovation concept sketch of the exact same courtyard scene: {scene_part}. "
+        f"STRICTLY PRESERVE original camera angle, eye-level perspective, building geometry, facade layout, and horizon line without altering surrounding architecture. "
+        f"Upgrade only ground-level landscaping with {changes_str}. "
+        f"Clear daylight in Almaty, realistic architectural rendering, no watermarks, no text"
     )
 
 
 def try_pollinations_render(prompt, width=1024, height=768):
     encoded = urllib.parse.quote(prompt)
-    url = f"https://gen.pollinations.ai/image/{encoded}?width={width}&height={height}&nologo=true"
+    url = f"https://gen.pollinations.ai/image/{encoded}?width={width}&height={height}&nologo=true&enhance=false"
     pol_key = get_secret("POLLINATIONS_API_KEY")
     if pol_key:
         url += f"&key={urllib.parse.quote(pol_key)}"
@@ -358,7 +360,7 @@ def try_pollinations_render(prompt, width=1024, height=768):
 def generate_after_image(edited_items, scene_desc_en="", district="", before_path="temp_before.jpg", output_path="temp_after.jpg"):
     if os.path.exists("after_demo.jpg") and is_same_scene(before_path, "after_demo.jpg"):
         Image.open("after_demo.jpg").convert("RGB").save(output_path)
-        return output_path, "✅ Готовый эталонный рендер (after_demo.jpg)"
+        return output_path, "Концепт-визуализация (эталонный эскиз)"
 
     base_img = Image.open(before_path).convert("RGB")
     base_img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
@@ -368,12 +370,12 @@ def generate_after_image(edited_items, scene_desc_en="", district="", before_pat
         pol_img = try_pollinations_render(prompt, width=base_img.width, height=base_img.height)
         if pol_img is not None:
             pol_img.save(output_path)
-            return output_path, "✅ Генеративный ИИ-рендер (Pollinations)"
+            return output_path, "Концепт-визуализация (ИИ-эскиз благоустройства)"
     except Exception:
         pass
 
     base_img.save(output_path)
-    return output_path, "⚠️ Бесплатный генератор сейчас не вернул рендер (исходный кадр без правок)"
+    return output_path, "Исходный кадр (генератор эскизов временно недоступен)"
 
 
 def resolve_cyrillic_font():
@@ -425,7 +427,7 @@ def create_pdf(district, address, applicant, flats, finance_mode, items, total_c
     pdf.multi_cell(
         page_w,
         6,
-        f"Уважаемый Аким! Жители многоквартирного жилого дома по адресу {address} ({district} район) просят включить наш двор в план благоустройства. С помощью платформы UrbanScan AI проведена фотофиксация, сформирован дизайн-проект и предварительная смета:",
+        f"Уважаемый Аким! Жители многоквартирного жилого дома по адресу {address} ({district} район) просят включить наш двор в план благоустройства. С помощью платформы UrbanScan AI проведена фотофиксация, сформирован концепт-эскиз и предварительная смета:",
     )
     pdf.ln(4)
 
@@ -440,7 +442,7 @@ def create_pdf(district, address, applicant, flats, finance_mode, items, total_c
         pdf.set_x(12)
         pdf.cell(89, 5, "Фото 1. Текущее состояние (ДО)", align="C")
         pdf.set_x(109)
-        pdf.cell(89, 5, "Фото 2. Проект благоустройства (ПОСЛЕ)", align="C", ln=True)
+        pdf.cell(89, 5, "Фото 2. Концепт-эскиз (ПОСЛЕ)", align="C", ln=True)
         pdf.ln(4)
     elif has_before:
         pdf.image(before_path, x=12, w=95)
@@ -527,6 +529,16 @@ st.markdown("""
         font-size: 0.8rem;
         font-weight: 600;
     }
+    .concept-badge {
+        background: rgba(56, 189, 248, 0.12);
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        border-left: 4px solid #38bdf8;
+        color: #e0f2fe;
+        padding: 12px 16px;
+        border-radius: 12px;
+        font-size: 0.92rem;
+        margin-bottom: 14px;
+    }
     .sidebar-card {
         background: rgba(255, 255, 255, 0.04);
         border: 1px solid rgba(255, 255, 255, 0.09);
@@ -598,7 +610,7 @@ with st.sidebar:
     <div class="sidebar-card">
         <div class="{'step-done' if has_photos else 'step-wait'}">{'✅' if has_photos else '⚪'} 1. Фотофиксация двора</div>
         <div class="{'step-done' if has_analysis else 'step-wait'}">{'✅' if has_analysis else '⚪'} 2. ИИ-аудит и правка жителями</div>
-        <div class="{'step-done' if has_project else 'step-wait'}">{'✅' if has_project else '⚪'} 3. Дизайн, смета и PDF в Акимат</div>
+        <div class="{'step-done' if has_project else 'step-wait'}">{'✅' if has_project else '⚪'} 3. Эскиз, смета и PDF в Акимат</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -622,11 +634,11 @@ st.markdown("""
 <div class="hero-banner">
     <div class="hero-pills">
         <span class="pill">🇰🇿 Казахстан • г. Алматы</span>
-        <span class="pill">🤖 Vision-анализ + Визуализация + Смета</span>
+        <span class="pill">🤖 Vision-анализ + Концепт-эскиз + Смета</span>
         <span class="pill">🏛️ Совместимо с eOtinish / БНУ</span>
     </div>
     <h1>UrbanScan AI — Цифровой паспорт вашего двора</h1>
-    <p>Превратите фотографию проблемного двора в готовый проект благоустройства: нейросеть проанализирует реальные дефекты на снимке, визуализирует результат «До / После», рассчитает смету по расценкам Алматы и сформирует официальное заявление в Акимат.</p>
+    <p>Превратите фотографию проблемного двора в готовый проект благоустройства: нейросеть проанализирует реальные дефекты на снимке, сформирует концепт-эскиз «До / После», рассчитает смету по расценкам Алматы и подготовит официальное заявление в Акимат.</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -701,7 +713,7 @@ with main_tab1:
 2. Поставь честную оценку состояния двора от 1 до 10 (condition_score).
 3. В поле summary (3–4 предложения на русском) детально опиши реальную картину с фото: состояние асфальта или брусчатки, наличие припаркованных машин, состояние деревьев/газонов, есть ли лавочки, урны, фонари.
 4. В поле design_concept опиши конкретный план реконструкции именно этого двора под климат Алматы.
-5. В поле scene_description_en кратко опиши на АНГЛИЙСКОМ языке тип зданий (этажность, фасад) и ракурс двора.
+5. В поле scene_description_en кратко опиши на АНГЛИЙСКОМ языке тип зданий (этажность, фасад), геометрию проезда и ракурс двора.
 6. В списке items укажи только реально нужные работы для этого двора, используя коды:
   - 'bench' (лавочки, в шт.)
   - 'tree' (посадка деревьев и озеленение, в шт.)
@@ -803,7 +815,7 @@ with main_tab1:
 
             st.write("")
             generate_clicked = st.button(
-                "✨ Сгенерировать дизайн «После», смету и PDF-обращение",
+                "✨ Сгенерировать эскиз «После», смету и PDF-обращение",
                 type="primary",
                 use_container_width=True,
             )
@@ -812,10 +824,10 @@ with main_tab1:
                 if not edited_items:
                     st.warning("Выберите хотя бы один пункт работ в списке выше.")
                 else:
-                    gen_progress = st.progress(15, text="15% — Подготовка промпта визуализации...")
+                    gen_progress = st.progress(15, text="15% — Подготовка промпта с фиксацией перспективы...")
                     with st.status("Формирование проекта благоустройства...", expanded=True) as gen_status:
-                        gen_status.write("🎨 Этап 1/3: Генерация визуализации «После»...")
-                        gen_progress.progress(45, text="45% — Генерация рендера благоустройства...")
+                        gen_status.write("🎨 Этап 1/3: Генерация концепт-эскиза «После» с сохранением ракурса...")
+                        gen_progress.progress(45, text="45% — Генерация концепт-эскиза благоустройства...")
                         _, img_status = generate_after_image(
                             edited_items,
                             data.get("scene_description_en", ""),
@@ -901,19 +913,38 @@ with main_tab1:
 
                 # --- ВКЛАДКИ ДЕТАЛЬНОГО ПРОСМОТРА ---
                 res_tab1, res_tab2, res_tab3 = st.tabs([
-                    "✨ Визуализация «До / После»",
+                    "✨ Концепт-визуализация «До / После»",
                     "💰 Подробная смета",
                     "📄 Шаблон заявления в Акимат (PDF)",
                 ])
 
                 with res_tab1:
                     st.subheader("Архитектурная концепция благоустройства")
+                    st.markdown("""
+                    <div class="concept-badge">
+                        <b>🎨 Концепт-визуализация (эскиз благоустройства):</b> изображение ниже является предпроектным концепт-эскизом с сохранением исходного ракурса двора и демонстрирует идею озеленения и мощения (не является рабочим строительным чертежом).
+                    </div>
+                    """, unsafe_allow_html=True)
                     st.write(data["design_concept"])
-                    v1, v2 = st.columns(2)
-                    if os.path.exists("temp_before.jpg"):
-                        v1.image("temp_before.jpg", caption="ДО: Текущее состояние двора", use_container_width=True)
-                    if os.path.exists("temp_after.jpg"):
-                        v2.image("temp_after.jpg", caption=f"ПОСЛЕ ({st.session_state.get('img_status', 'Проект')})", use_container_width=True)
+
+                    view_mode = st.radio(
+                        "Режим сравнения:",
+                        ["Рядом (До / После)", "Только концепт-эскиз (После)", "Только исходное фото (До)"],
+                        horizontal=True,
+                    )
+
+                    if view_mode == "Рядом (До / После)":
+                        v1, v2 = st.columns(2)
+                        if os.path.exists("temp_before.jpg"):
+                            v1.image("temp_before.jpg", caption="ДО: Текущее состояние двора", use_container_width=True)
+                        if os.path.exists("temp_after.jpg"):
+                            v2.image("temp_after.jpg", caption=f"ПОСЛЕ: {st.session_state.get('img_status', 'Концепт-эскиз')}", use_container_width=True)
+                    elif view_mode == "Только концепт-эскиз (После)":
+                        if os.path.exists("temp_after.jpg"):
+                            st.image("temp_after.jpg", caption=f"ПОСЛЕ: {st.session_state.get('img_status', 'Концепт-эскиз')}", use_container_width=True)
+                    else:
+                        if os.path.exists("temp_before.jpg"):
+                            st.image("temp_before.jpg", caption="ДО: Текущее состояние двора", use_container_width=True)
 
                 with res_tab2:
                     st.subheader(f"Локальный сметный расчёт ({district} район, г. Алматы)")
@@ -989,8 +1020,8 @@ with main_tab3:
     with i2:
         with st.container(border=True):
             st.markdown("### 2. Бюджет народного участия")
-            st.write("Используйте готовую смету и визуализацию «До / После» при подаче проектной заявки на портале **budget.open-almaty.kz** для финансирования из городского бюджета.")
+            st.write("Используйте готовую смету и концепт-эскиз «До / После» при подаче проектной заявки на портале **budget.open-almaty.kz** для финансирования из городского бюджета.")
     with i3:
         with st.container(border=True):
             st.markdown("### 3. Собрание ОСИ / КСК")
-            st.write("Покажите соседям расчёт стоимости на 1 квартиру и визуальный макет будущего двора, чтобы прозрачно согласовать целевой сбор средств.")
+            st.write("Покажите соседям расчёт стоимости на 1 квартиру и визуальный эскиз будущего двора, чтобы прозрачно согласовать целевой сбор средств.")
