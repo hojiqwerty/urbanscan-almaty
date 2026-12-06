@@ -564,7 +564,7 @@ with st.sidebar:
     """, unsafe_allow_html=True)
 
     if st.button("🔄 Сбросить и начать заново", use_container_width=True):
-        for key in ["analysis", "used_model", "after_ready", "project_built", "uploaded_ok", "img_status", "chat_history", "api_err"]:
+        for key in ["analysis", "used_model", "after_ready", "project_built", "uploaded_ok", "img_status", "chat_history", "api_err", "pdf_exact_address"]:
             if key in st.session_state:
                 del st.session_state[key]
         st.rerun()
@@ -802,33 +802,44 @@ with main_tab1:
                     c_tot1.success(f"**Общая стоимость проекта:** {total:,} тенге".replace(",", " "))
                     c_tot2.warning(f"**При сборе ОСИ/КСК ({flats} кв.):** {per_flat:,} тенге с квартиры".replace(",", " "))
 
-              with res_tab3:
+                with res_tab3:
                     st.subheader("Официальное обращение для eOtinish / OpenAlmaty 109")
-                    st.write("Документ уже включает адрес, фотофиксацию «До и После», обоснование работ и предварительную смету.")
+                    st.write("Документ включает район, точный адрес двора, фотофиксацию «До и После», обоснование работ и предварительную смету.")
+
                     after_file = "temp_after.jpg" if os.path.exists("temp_after.jpg") else None
-                    display_address = address.strip() if address.strip() else "г. Алматы"
-                    try:
-                        pdf_bytes = create_pdf(
-                            district,
-                            display_address,
-                            applicant,
-                            flats,
-                            finance_mode,
-                            edited_items,
-                            total,
-                            per_flat,
-                            "temp_before.jpg",
-                            after_file,
-                        )
-                        st.download_button(
-                            label="⬇️ Скачать готовое обращение в Акимат (PDF)",
-                            data=pdf_bytes,
-                            file_name=f"Obrashchenie_Akimat_{district}.pdf",
-                            mime="application/pdf",
-                            type="primary",
-                        )
-                    except FileNotFoundError as font_err:
-                        st.error(str(font_err))
+
+                    final_address = st.text_input(
+                        "📍 Точный адрес объекта для шапки заявления (обязательно для eOtinish):",
+                        value=address,
+                        placeholder="Например: мкр. Орбита-3, д. 14",
+                        key="pdf_exact_address",
+                    ).strip()
+
+                    if not final_address:
+                        st.warning("⚠️ Укажите улицу и номер дома выше, чтобы сформировать официальное PDF-заявление в Акимат.")
+                    else:
+                        try:
+                            pdf_bytes = create_pdf(
+                                district,
+                                final_address,
+                                applicant,
+                                flats,
+                                finance_mode,
+                                edited_items,
+                                total,
+                                per_flat,
+                                "temp_before.jpg",
+                                after_file,
+                            )
+                            st.download_button(
+                                label="⬇️ Скачать готовое обращение в Акимат (PDF)",
+                                data=pdf_bytes,
+                                file_name=f"Obrashchenie_Akimat_{district}.pdf",
+                                mime="application/pdf",
+                                type="primary",
+                            )
+                        except FileNotFoundError as font_err:
+                            st.error(str(font_err))
 
 with main_tab2:
     st.subheader("📋 Актуальный справочник расценок на благоустройство в г. Алматы")
