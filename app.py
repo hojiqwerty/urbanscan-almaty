@@ -563,7 +563,7 @@ st.markdown("""
         font-size: 0.95rem;
         margin-top: 6px;
     }
-    .stButton > button[kind="primary"] {
+    .stButton > button[kind="primary"], .stDownloadButton > button[kind="primary"] {
         background: linear-gradient(90deg, #11998e 0%, #38ef7d 100%);
         color: #061a12;
         font-weight: 700;
@@ -573,7 +573,7 @@ st.markdown("""
         font-size: 1.05rem;
         transition: all 0.2s ease;
     }
-    .stButton > button[kind="primary"]:hover {
+    .stButton > button[kind="primary"]:hover, .stDownloadButton > button[kind="primary"]:hover {
         transform: translateY(-2px);
         box-shadow: 0 8px 20px rgba(56, 239, 125, 0.35);
     }
@@ -613,7 +613,7 @@ with st.sidebar:
     """, unsafe_allow_html=True)
 
     if st.button("🔄 Сбросить и начать заново", use_container_width=True):
-        for key in ["analysis", "used_model", "after_ready", "project_built", "uploaded_ok", "img_status", "chat_history", "api_err", "pdf_exact_address"]:
+        for key in ["analysis", "used_model", "after_ready", "project_built", "uploaded_ok", "img_status", "chat_history", "api_err", "pdf_exact_address", "top_pdf_address"]:
             if key in st.session_state:
                 del st.session_state[key]
         st.rerun()
@@ -761,7 +761,7 @@ with main_tab1:
                             })
 
             st.write("")
-            with st.expander("💬 ИИ-помощник урбаниста (задайте вопрос по вашему двору, смете или подаче в Акимат)", expanded=True):
+            with st.expander("💬 ИИ-помощник урбаниста (задайте вопрос по вашему двору, смете или подаче в Акимат)", expanded=False):
                 st.caption("Помощник видит ваше загруженное фото, район Алматы и текущую смету.")
 
                 q_cols = st.columns(3)
@@ -836,11 +836,6 @@ with main_tab1:
 
             if st.session_state.get("project_built") and edited_items:
                 st.divider()
-                res_tab1, res_tab2, res_tab3 = st.tabs([
-                    "✨ Визуализация «До / После»",
-                    "💰 Предварительная смета",
-                    "📄 Готовое заявление в Акимат (PDF)",
-                ])
 
                 total = 0
                 table_rows = []
@@ -856,6 +851,60 @@ with main_tab1:
                         "Итого по позиции": f"{sub:,} ₸".replace(",", " "),
                     })
                 per_flat = round(total / flats)
+                after_file = "temp_after.jpg" if os.path.exists("temp_after.jpg") else None
+
+                # --- ВЕРХНЯЯ СВОДНАЯ КАРТОЧКА РЕЗУЛЬТАТА (БЫСТРЫЙ ЭКСПОРТ PDF) ---
+                with st.container(border=True):
+                    st.markdown("### 📋 Итоговая сводка проекта и быстрый экспорт PDF")
+                    sum_c1, sum_c2, sum_c3 = st.columns(3)
+                    sum_c1.metric("Оценка состояния", f"{data['condition_score']} / 10")
+                    sum_c2.metric("Общая смета", f"{total:,} ₸".replace(",", " "))
+                    sum_c3.metric(f"На 1 кв. ({flats} кв.)", f"{per_flat:,} ₸".replace(",", " "))
+
+                    top_address = st.text_input(
+                        "📍 Точный адрес объекта (обязательно для формирования PDF в Акимат / eOtinish):",
+                        value=address,
+                        placeholder="Например: мкр. Орбита-3, д. 14",
+                        key="top_pdf_address",
+                    ).strip()
+
+                    if not top_address:
+                        st.warning("⚠️ Введите улицу и номер дома выше, чтобы скачать готовый PDF-документ.")
+                    else:
+                        try:
+                            top_pdf_bytes = create_pdf(
+                                district,
+                                top_address,
+                                applicant,
+                                flats,
+                                finance_mode,
+                                edited_items,
+                                total,
+                                per_flat,
+                                "temp_before.jpg",
+                                after_file,
+                            )
+                            st.download_button(
+                                label="⬇️ Скачать готовое обращение (PDF)",
+                                data=top_pdf_bytes,
+                                file_name=f"Obrashchenie_Akimat_{district}.pdf",
+                                mime="application/pdf",
+                                type="primary",
+                                use_container_width=True,
+                                key="top_download_pdf_btn",
+                            )
+                        except FileNotFoundError as font_err:
+                            st.error(str(font_err))
+
+                    with st.expander("📊 Подробный расчёт сметы по позициям (нажмите, чтобы развернуть)", expanded=False):
+                        st.table(table_rows)
+
+                # --- ВКЛАДКИ ДЕТАЛЬНОГО ПРОСМОТРА ---
+                res_tab1, res_tab2, res_tab3 = st.tabs([
+                    "✨ Визуализация «До / После»",
+                    "💰 Подробная смета",
+                    "📄 Шаблон заявления в Акимат (PDF)",
+                ])
 
                 with res_tab1:
                     st.subheader("Архитектурная концепция благоустройства")
@@ -868,20 +917,19 @@ with main_tab1:
 
                 with res_tab2:
                     st.subheader(f"Локальный сметный расчёт ({district} район, г. Алматы)")
-                    st.table(table_rows)
                     c_tot1, c_tot2 = st.columns(2)
                     c_tot1.success(f"**Общая стоимость проекта:** {total:,} тенге".replace(",", " "))
                     c_tot2.warning(f"**При сборе ОСИ/КСК ({flats} кв.):** {per_flat:,} тенге с квартиры".replace(",", " "))
+                    with st.expander("📋 Таблица ведомости объёмов работ и расценок", expanded=False):
+                        st.table(table_rows)
 
                 with res_tab3:
                     st.subheader("Официальное обращение для eOtinish / OpenAlmaty 109")
                     st.write("Документ включает район, точный адрес двора, фотофиксацию «До и После», обоснование работ и предварительную смету.")
 
-                    after_file = "temp_after.jpg" if os.path.exists("temp_after.jpg") else None
-
                     final_address = st.text_input(
                         "📍 Точный адрес объекта для шапки заявления (обязательно для eOtinish):",
-                        value=address,
+                        value=top_address or address,
                         placeholder="Например: мкр. Орбита-3, д. 14",
                         key="pdf_exact_address",
                     ).strip()
@@ -903,11 +951,12 @@ with main_tab1:
                                 after_file,
                             )
                             st.download_button(
-                                label="⬇️ Скачать готовое обращение в Акимат (PDF)",
+                                label="⬇️ Скачать готовое обращение (PDF)",
                                 data=pdf_bytes,
                                 file_name=f"Obrashchenie_Akimat_{district}.pdf",
                                 mime="application/pdf",
                                 type="primary",
+                                key="tab_download_pdf_btn",
                             )
                         except FileNotFoundError as font_err:
                             st.error(str(font_err))
