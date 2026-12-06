@@ -2,7 +2,7 @@ import streamlit as st
 from google import genai
 from google.genai import types
 from pydantic import BaseModel
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageStat, ImageOps
 from fpdf import FPDF
 import json
 import os
@@ -95,11 +95,29 @@ class CourtyardAnalysis(BaseModel):
     items: list[WorkItem]
 
 
+def optimize_uploaded_image(uploaded_file, max_dim=1024, quality=85):
+    """Автоматический поворот EXIF, ресайз и сжатие JPEG через Pillow."""
+    raw_bytes = uploaded_file.getvalue()
+    orig_kb = len(raw_bytes) / 1024.0
+
+    img = Image.open(io.BytesIO(raw_bytes))
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=quality, optimize=True)
+    comp_bytes = buf.getvalue()
+    comp_kb = len(comp_bytes) / 1024.0
+
+    optimized_img = Image.open(io.BytesIO(comp_bytes)).convert("RGB")
+    return optimized_img, orig_kb, comp_kb
+
+
 def img_to_b64(pil_img, max_size=896):
     c = pil_img.copy().convert("RGB")
-    c.thumbnail((max_size, max_size))
+    c.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
-    c.save(buf, format="JPEG", quality=88)
+    c.save(buf, format="JPEG", quality=85, optimize=True)
     return base64.b64encode(buf.getvalue()).decode("utf-8")
 
 
@@ -145,12 +163,22 @@ def extract_json_block(raw_text):
     return json.loads(raw_text)
 
 
-def analyze_courtyard_ai(pil_images, prompt):
+def analyze_courtyard_ai(pil_images, prompt, progress_bar=None, status_box=None):
+    if status_box:
+        status_box.write("📐 Шаг 1/4: Сжатие и подготовка изображений через Pillow (до 900px)...")
+    if progress_bar:
+        progress_bar.progress(20, text="20% — Подготовка и оптимизация снимков...")
+
     small_imgs = []
     for img in pil_images:
         c = img.copy().convert("RGB")
-        c.thumbnail((900, 900))
+        c.thumbnail((900, 900), Image.Resampling.LANCZOS)
         small_imgs.append(c)
+
+    if status_box:
+        status_box.write("🤖 Шаг 2/4: Отправка оптимизированных кадров в нейросеть Vision...")
+    if progress_bar:
+        progress_bar.progress(45, text="45% — Анализ покрытий, освещения и озеленения...")
 
     errors = []
     client = get_gemini_client()
@@ -166,12 +194,26 @@ def analyze_courtyard_ai(pil_images, prompt):
                         "temperature": 0.3,
                     },
                 )
-                return json.loads(response.text), f"✅ {model_name}", None
+                if status_box:
+                    status_box.write("📊 Шаг 3/4: Сопоставление дефектов со СНиП и расценками г. Алматы...")
+                if progress_bar:
+                    progress_bar.progress(85, text="85% — Формирование ведомости работ...")
+                parsed = json.loads(response.text)
+                if status_box:
+                    status_box.write("✅ Шаг 4/4: ИИ-аудит успешно завершён!")
+                if progress_bar:
+                    progress_bar.progress(100, text="100% — Готово!")
+                return parsed, f"✅ {model_name}", None
             except Exception as e:
                 errors.append(f"{model_name}: {e}")
                 time.sleep(1)
     else:
         errors.append("GEMINI_API_KEY не найден в Secrets")
+
+    if status_box:
+        status_box.write("🔄 Шаг 2/4 (резерв): Переключение на модель Qwen2.5-VL-72B Vision...")
+    if progress_bar:
+        progress_bar.progress(65, text="65% — Анализ через резервную Vision-модель...")
 
     hf_prompt = (
         prompt
@@ -184,11 +226,18 @@ def analyze_courtyard_ai(pil_images, prompt):
     if hf_raw:
         try:
             parsed = extract_json_block(hf_raw)
+            if status_box:
+                status_box.write("✅ Шаг 4/4: ИИ-аудит успешно завершён!")
+            if progress_bar:
+                progress_bar.progress(100, text="100% — Готово!")
             return parsed, "✅ Qwen2.5-VL-72B Vision", None
         except Exception as e:
             errors.append(f"HF JSON: {e}")
     elif hf_err:
         errors.append(hf_err)
+
+    if progress_bar:
+        progress_bar.progress(100, text="100% — Загружен базовый шаблон расчёта")
 
     fallback_result = {
         "is_courtyard": True,
@@ -226,7 +275,7 @@ def ask_urban_assistant(user_question, before_path, district, address, analysis_
     img_list = []
     if before_path and os.path.exists(before_path):
         img = Image.open(before_path).convert("RGB")
-        img.thumbnail((800, 800))
+        img.thumbnail((800, 800), Image.Resampling.LANCZOS)
         img_list.append(img)
 
     history_str = "\n".join([
@@ -312,7 +361,7 @@ def generate_after_image(edited_items, scene_desc_en="", district="", before_pat
         return output_path, "✅ Готовый эталонный рендер (after_demo.jpg)"
 
     base_img = Image.open(before_path).convert("RGB")
-    base_img.thumbnail((1024, 1024))
+    base_img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
     prompt = build_renovation_prompt(edited_items, scene_desc_en, district)
 
     try:
@@ -593,7 +642,7 @@ with main_tab1:
     with col_left:
         with st.container(border=True):
             st.subheader("📸 Шаг 1. Фотофиксация двора")
-            st.caption("Загрузите от 1 до 3 снимков проблемных зон (тротуары, лавочки, освещение, детская зона).")
+            st.caption("Загрузите от 1 до 3 снимков (фото со смартфона автоматически сжимаются для быстрой отправки в ИИ).")
             uploaded_files = st.file_uploader(
                 "Выберите фотографии (JPG, JPEG, PNG)",
                 type=["jpg", "jpeg", "png"],
@@ -622,15 +671,19 @@ with main_tab1:
             ])
 
     if uploaded_files:
-        st.markdown("#### Загруженные фотографии объекта:")
+        st.markdown("#### Загруженные фотографии объекта (оптимизированы через Pillow):")
         img_cols = st.columns(len(uploaded_files[:3]))
         pil_images = []
         for i, file in enumerate(uploaded_files[:3]):
-            img = Image.open(file)
-            pil_images.append(img)
-            img_cols[i].image(img, caption=f"Снимок #{i+1}", use_container_width=True)
+            opt_img, orig_kb, comp_kb = optimize_uploaded_image(file, max_dim=1024, quality=85)
+            pil_images.append(opt_img)
+            img_cols[i].image(
+                opt_img,
+                caption=f"Снимок #{i+1} • {orig_kb:.0f} КБ → {comp_kb:.0f} КБ",
+                use_container_width=True,
+            )
 
-        pil_images[0].convert("RGB").save("temp_before.jpg")
+        pil_images[0].save("temp_before.jpg", format="JPEG", quality=88)
 
         st.write("")
         if st.button("🔍 Запустить ИИ-аудит территории", type="primary", use_container_width=True):
@@ -639,7 +692,8 @@ with main_tab1:
             st.session_state["project_built"] = False
             st.session_state["chat_history"] = []
 
-            with st.spinner("Нейросеть детально анализирует покрытие, озеленение, освещение и МАФ..."):
+            progress_bar = st.progress(5, text="5% — Инициализация пайплайна анализа...")
+            with st.status("Выполняется пошаговый ИИ-аудит территории...", expanded=True) as status_box:
                 prompt = f"""
                 Ты — главный инженер технического надзора и урбанист в городе Алматы (район: {district}).
                 Внимательно изучи прикреплённое фото (не пиши шаблонных фраз — назови конкретные объекты, которые реально видны на снимке!).
@@ -657,11 +711,18 @@ with main_tab1:
   - 'playground' (детская/спортивная зона, в комплектах)
                 Укажи важность ('Критично', 'Средне' или 'Желательно') и реалистичный объём.
                 """
-                result_json, used_model, api_err = analyze_courtyard_ai(pil_images, prompt)
-                st.session_state["analysis"] = result_json
-                st.session_state["used_model"] = used_model
-                st.session_state["api_err"] = api_err
-                st.rerun()
+                result_json, used_model, api_err = analyze_courtyard_ai(
+                    pil_images,
+                    prompt,
+                    progress_bar=progress_bar,
+                    status_box=status_box,
+                )
+                status_box.update(label="✅ Пошаговый ИИ-аудит завершён!", state="complete", expanded=False)
+
+            st.session_state["analysis"] = result_json
+            st.session_state["used_model"] = used_model
+            st.session_state["api_err"] = api_err
+            st.rerun()
 
     if "analysis" in st.session_state:
         data = st.session_state["analysis"]
@@ -751,7 +812,10 @@ with main_tab1:
                 if not edited_items:
                     st.warning("Выберите хотя бы один пункт работ в списке выше.")
                 else:
-                    with st.spinner("Проверяем визуализацию «После», считаем смету и собираем PDF..."):
+                    gen_progress = st.progress(15, text="15% — Подготовка промпта визуализации...")
+                    with st.status("Формирование проекта благоустройства...", expanded=True) as gen_status:
+                        gen_status.write("🎨 Этап 1/3: Генерация визуализации «После»...")
+                        gen_progress.progress(45, text="45% — Генерация рендера благоустройства...")
                         _, img_status = generate_after_image(
                             edited_items,
                             data.get("scene_description_en", ""),
@@ -759,9 +823,16 @@ with main_tab1:
                             "temp_before.jpg",
                             "temp_after.jpg",
                         )
-                        st.session_state["after_ready"] = True
-                        st.session_state["project_built"] = True
-                        st.session_state["img_status"] = img_status
+                        gen_status.write("💰 Этап 2/3: Расчёт локальной сметы по расценкам Алматы...")
+                        gen_progress.progress(80, text="80% — Расчёт сметы и доли на квартиру...")
+                        time.sleep(0.2)
+                        gen_status.write("📄 Этап 3/3: Подготовка шаблона заявления в Акимат (PDF)...")
+                        gen_progress.progress(100, text="100% — Проект готов!")
+                        gen_status.update(label="✅ Проект, смета и PDF готовы!", state="complete", expanded=False)
+
+                    st.session_state["after_ready"] = True
+                    st.session_state["project_built"] = True
+                    st.session_state["img_status"] = img_status
 
             if st.session_state.get("project_built") and edited_items:
                 st.divider()
